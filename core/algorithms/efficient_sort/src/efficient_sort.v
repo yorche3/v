@@ -22,18 +22,32 @@ fn swap_items(mut data []int, i int, j int) {
 	data[j] = temp
 }
 
+// Desempaqueta el opcional en una cabecera de `[]int` (mismos datos, sin
+// clonar) para poder ordenar in situ. V 0.5.2 rechaza `mut v := arr or { ... }`
+// porque exige clonar el array, y al compilar con `v -shared` tampoco admite
+// el smartcast `if v := arr { ... }` sobre un parámetro mutable opcional.
+fn unwrap_slice(arr ?[]int) ?[]int {
+	if val := arr {
+		return val
+	}
+	return none
+}
+
 // --- Quick Sort -------------------------------------------------------------
 
 // Hoare con pivote en el índice central. Recurre solo sobre la partición menor
 // e itera la mayor: la pila queda acotada por O(log n).
 pub fn quick_sort(mut arr ?[]int) ?[]int {
-	if v := arr {
-		if v.len > 1 {
-			quick_sort_range(mut v, 0, v.len - 1)
-		}
-		return v
+	mut v := unwrap_slice(arr) or { return none }
+	quick_sort_in_place(mut v)
+	return v
+}
+
+// Reordena in situ el slice recibido, que comparte datos con el array original.
+fn quick_sort_in_place(mut values []int) {
+	if values.len > 1 {
+		quick_sort_range(mut values, 0, values.len - 1)
 	}
-	return none
 }
 
 fn quick_sort_range(mut data []int, low int, high int) {
@@ -118,20 +132,26 @@ fn merge_lists(left []int, right []int) []int {
 // --- Heap Sort --------------------------------------------------------------
 
 pub fn heap_sort(mut arr ?[]int) ?[]int {
-	if v := arr {
-		n := v.len
-		if n > 1 {
-			heap_build(mut v) or { return none }
-			mut last := n - 1
-			for last > 0 {
-				swap_items(mut v, 0, last)
-				sift_down(mut v, last, 0) or { return none }
-				last--
-			}
-		}
-		return v
+	mut v := unwrap_slice(arr) or { return none }
+	if !heap_sort_in_place(mut v) {
+		return none
 	}
-	return none
+	return v
+}
+
+// Extrae el máximo repetidas veces: deja el array ordenado in situ.
+fn heap_sort_in_place(mut values []int) bool {
+	n := values.len
+	if n > 1 {
+		heap_build(mut values) or { return false }
+		mut last := n - 1
+		for last > 0 {
+			swap_items(mut values, 0, last)
+			sift_down(mut values, last, 0) or { return false }
+			last--
+		}
+	}
+	return true
 }
 
 // Construcción bottom-up del max-heap plano: O(n).
@@ -190,10 +210,8 @@ pub fn rb_empty() &RbTree {
 
 // Inserción completa: inserta, repara el camino y pinta la raíz de negro.
 pub fn rb_insert(mut tree RbTree, value int) {
-	root := llrb_insert(tree.root, value) or { return }
-	mut node := root
-	node.color = false
-	tree.root = node
+	llrb_insert(mut tree.root, value)
+	blacken(mut tree.root)
 }
 
 fn is_red(node ?&Node) bool {
@@ -203,70 +221,95 @@ fn is_red(node ?&Node) bool {
 	return false
 }
 
-fn rotate_left(mut node &Node) &Node {
-	mut child := node.right or { return node }
-	node.right = child.left
-	child.left = node
-	child.color = node.color
-	node.color = true
-	return child
-}
-
-fn rotate_right(mut node &Node) &Node {
-	mut child := node.left or { return node }
-	node.left = child.right
-	child.right = node
-	child.color = node.color
-	node.color = true
-	return child
-}
-
-fn flip_colors(mut node &Node) {
-	node.color = !node.color
-	if left := node.left {
-		mut l := left
-		l.color = !l.color
-	}
-	if right := node.right {
-		mut r := right
-		r.color = !r.color
+// Rotación izquierda. V no admite crear alias mutables sobre referencias
+// inmutables, así que la rotación reconstruye los dos nodos implicados en lugar
+// de reenganchar punteros: el hijo derecho hereda el color del que asciende y el
+// nodo que baja queda rojo.
+fn rotate_left(node ?&Node) ?&Node {
+	n := node or { return none }
+	r := n.right or { return node }
+	return &Node{
+		key: r.key
+		count: r.count
+		color: n.color
+		left: &Node{
+			key: n.key
+			count: n.count
+			color: true
+			left: n.left
+			right: r.left
+		}
+		right: r.right
 	}
 }
 
-// Inserción LLRB 2-3 de referencia, sin enlaces al padre. Devuelve la raíz del
-// subárbol, que puede ser roja: ennegrecerla es tarea de rb_insert.
-fn llrb_insert(node ?&Node, value int) ?&Node {
-	if n := node {
-		mut root := n
-		if value < root.key {
-			root.left = llrb_insert(root.left, value)
-		} else if value > root.key {
-			root.right = llrb_insert(root.right, value)
-		} else {
-			root.count++
+// Rotación derecha con la misma reconstrucción que rotate_left.
+fn rotate_right(node ?&Node) ?&Node {
+	n := node or { return none }
+	l := n.left or { return node }
+	return &Node{
+		key: l.key
+		count: l.count
+		color: n.color
+		left: l.left
+		right: &Node{
+			key: n.key
+			count: n.count
+			color: true
+			left: l.right
+			right: n.right
 		}
-		if is_red(root.right) && !is_red(root.left) {
-			mut current := root
-			root = rotate_left(mut current)
+	}
+}
+
+// Invierte el color del nodo enlazado (no hace nada si el enlace está vacío).
+fn flip_color(mut node ?&Node) {
+	if node != none {
+		node.color = !node.color
+	}
+}
+
+fn blacken(mut node ?&Node) {
+	if node != none {
+		node.color = false
+	}
+}
+
+// Inserción LLRB 2-3 de referencia, sin enlaces al padre. Escribe la raíz del
+// subárbol en el enlace mutable recibido, que puede quedar roja: ennegrecerla
+// es tarea de rb_insert.
+fn llrb_insert(mut node ?&Node, value int) {
+	if node == none {
+		node = &Node{
+			key: value
+			count: 1
+			color: true
 		}
-		if is_red(root.left) {
-			if left := root.left {
-				if is_red(left.left) {
-					mut current := root
-					root = rotate_right(mut current)
-				}
+		return
+	}
+	if value < node.key {
+		llrb_insert(mut node.left, value)
+	} else if value > node.key {
+		llrb_insert(mut node.right, value)
+	} else {
+		node.count++
+	}
+	if is_red(node.right) && !is_red(node.left) {
+		rotated := rotate_left(node) or { return }
+		node = rotated
+	}
+	if is_red(node.left) {
+		if left := node.left {
+			if is_red(left.left) {
+				rotated := rotate_right(node) or { return }
+				node = rotated
 			}
 		}
-		if is_red(root.left) && is_red(root.right) {
-			mut current := root
-			flip_colors(mut current)
-		}
-		return root
 	}
-	return &Node{
-		key: value
-		count: 1
-		color: true
+	if is_red(node.left) && is_red(node.right) {
+		node.color = !node.color
+		flip_color(mut node.left)
+		flip_color(mut node.right)
 	}
 }
 
