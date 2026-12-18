@@ -9,7 +9,7 @@ Proyectos en **V**, con scripts independientes ejecutados mediante `v run` o com
 | Módulo | Descripción |
 | ------ | ----------- |
 | [`core/foundations/`](core/foundations/) | **Fase 0 — Fundamentos**: `helloworld`, `hellouser`, `unit_test/calculator`, `numbers` |
-| [`core/algorithms/`](core/algorithms/) | **Fase 1 — Algoritmos Puros**: `naive_sort`, `data_structures_basics`, `data_structures_advanced` |
+| [`core/algorithms/`](core/algorithms/) | **Fase 1 — Algoritmos Puros**: `naive_sort`, `data_structures_basics`, `data_structures_advanced`, `efficient_sort` |
 
 ---
 
@@ -46,6 +46,10 @@ v test .
 
 # Data Structures Advanced tests
 cd ../data_structures_advanced
+v test .
+
+# Efficient Sort tests
+cd ../efficient_sort
 v test .
 ```
 
